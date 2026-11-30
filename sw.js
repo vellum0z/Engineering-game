@@ -6,13 +6,14 @@
    refreshes the cached copy, so an update shows up on the next launch.
    FILES must list everything index.html loads (tests/pwa.test.js checks). */
 'use strict';
-var CACHE = 'salvage-engineer-v1';
+var CACHE = 'salvage-engineer-v2';
 var FILES = [
   './',
   'index.html',
   'manifest.webmanifest',
   'styles/main.css',
   'styles/yard.css',
+  'styles/juice.css',
   'styles/mobile.css',
   'src/engine/ns.js',
   'src/engine/units.js',
@@ -27,6 +28,7 @@ var FILES = [
   'src/engine/expr.js',
   'src/engine/content.js',
   'src/engine/acts.js',
+  'src/engine/rewards.js',
   'src/physics/math.js',
   'src/physics/shapes.js',
   'src/physics/materials.js',
@@ -74,6 +76,7 @@ var FILES = [
   'src/engine/scenes/haul.js',
   'src/engine/scenes/bench.js',
   'src/engine/ui.js',
+  'src/engine/juice.js',
   'src/engine/tools.js',
   'src/engine/runner.js',
   'src/engine/manual.js',

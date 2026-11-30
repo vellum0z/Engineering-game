@@ -9,6 +9,70 @@
   'use strict';
   var el, md, inline, btn;
 
+  // Kettle Hollow, drawn with more of it rebuilt as f (0..1) grows.
+  function drawHollow(ctx, w, h, t, f) {
+    var D = SE.draw, gy = h - 34;
+    D.backdrop(ctx, w, h, t);
+    D.ground(ctx, w, gy, 34);
+    var at = function (k) { return f >= k; };
+    var x0 = w * 0.08, span = w * 0.84;
+    // the dead thin out as the walls go up
+    var nz = Math.max(0, Math.round(6 * (1 - f)));
+    for (var i = 0; i < nz; i++) D.zombie(ctx, ((i * 151 + t * 7) % (w * 0.3)) + w * 0.7 * (i % 2), gy, 34 + (i % 3) * 4, t, i + 3);
+    ctx.save();
+    // shed 1 (always), shed 2, workshop
+    function shed(x, wd, ht, lit) {
+      ctx.fillStyle = '#3c2a22'; ctx.fillRect(x, gy - ht, wd, ht);
+      ctx.fillStyle = '#5a3a2c'; ctx.beginPath(); ctx.moveTo(x - 6, gy - ht); ctx.lineTo(x + wd / 2, gy - ht - 18); ctx.lineTo(x + wd + 6, gy - ht); ctx.fill();
+      ctx.fillStyle = lit ? 'rgba(255,200,90,' + (0.75 + 0.2 * Math.sin(t * 3 + x)) + ')' : '#1d1612';
+      ctx.fillRect(x + wd * 0.2, gy - ht * 0.7, wd * 0.18, ht * 0.25); ctx.fillRect(x + wd * 0.62, gy - ht * 0.7, wd * 0.18, ht * 0.25);
+      ctx.fillStyle = '#241913'; ctx.fillRect(x + wd * 0.42, gy - ht * 0.45, wd * 0.16, ht * 0.45);
+    }
+    shed(x0 + span * 0.05, 70, 46, at(0.7));
+    if (at(0.1)) shed(x0 + span * 0.22, 84, 56, at(0.7));
+    if (at(0.5)) shed(x0 + span * 0.62, 96, 64, at(0.7));
+    // crane
+    if (at(0.25)) {
+      var cx = x0 + span * 0.45, top = gy - 130;
+      ctx.fillStyle = '#e6b422'; ctx.fillRect(cx - 4, top, 8, 130); ctx.fillRect(cx - 70, top - 4, 110, 7);
+      ctx.strokeStyle = '#c99a17'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx, top - 20); ctx.lineTo(cx - 70, top); ctx.moveTo(cx, top - 20); ctx.lineTo(cx + 40, top); ctx.stroke();
+      ctx.fillRect(cx - 3, top - 22, 6, 20);
+      var hy = top + 40 + Math.sin(t * 0.8) * 14;
+      ctx.strokeStyle = '#aaa'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - 55, top + 3); ctx.lineTo(cx - 55, hy); ctx.stroke();
+      D.crate(ctx, cx - 68, hy + 24, 26, 22, {});
+    }
+    // water tower restored
+    if (at(0.4)) {
+      var wx = x0 + span * 0.86;
+      ctx.fillStyle = '#4c6a7a'; ctx.fillRect(wx - 18, gy - 96, 36, 26);
+      ctx.fillStyle = '#2b3b44'; ctx.fillRect(wx - 16, gy - 70, 3, 70); ctx.fillRect(wx + 13, gy - 70, 3, 70);
+    }
+    // wind turbine
+    if (at(0.55)) {
+      var tx = x0 + span * 0.97, ty = gy - 110;
+      ctx.fillStyle = '#ccc'; ctx.fillRect(tx - 2, ty, 4, 110);
+      ctx.save(); ctx.translate(tx, ty); ctx.rotate(t * 1.6);
+      for (var k = 0; k < 3; k++) { ctx.rotate(Math.PI * 2 / 3); ctx.fillRect(-2, 0, 4, 34); }
+      ctx.restore();
+    }
+    // the wall: grows from the left as stars come in
+    ctx.restore();
+    var fw = Math.max(60, span * Math.min(1, 0.15 + f));
+    D.fence(ctx, x0, gy, fw, 26);
+    // people come back
+    var np = 1 + Math.round(f * 6);
+    for (var j = 0; j < np; j++) D.survivor(ctx, x0 + 30 + j * (span * 0.11) + Math.sin(t * 0.6 + j) * 6, gy, 26, t, ['#2f3a44', '#4a3b2a', '#304a3a'][j % 3]);
+    // string lights and a flag at the top
+    if (at(0.7)) {
+      for (var q = 0; q < 24; q++) { var lx = x0 + q * span / 23, ly = gy - 70 + Math.sin(q / 23 * Math.PI) * -18; ctx.fillStyle = 'rgba(255,214,120,' + (0.55 + 0.4 * Math.sin(t * 4 + q)) + ')'; ctx.beginPath(); ctx.arc(lx, ly, 2.2, 0, Math.PI * 2); ctx.fill(); }
+    }
+    if (at(0.9)) {
+      var fx = x0 + span * 0.3, fy = gy - 150;
+      ctx.fillStyle = '#ddd'; ctx.fillRect(fx, fy, 3, 96);
+      ctx.fillStyle = '#d0623a'; ctx.beginPath(); ctx.moveTo(fx + 3, fy); ctx.quadraticCurveTo(fx + 20, fy + 4 + Math.sin(t * 3) * 3, fx + 36, fy + 2); ctx.lineTo(fx + 36, fy + 20); ctx.quadraticCurveTo(fx + 20, fy + 22 + Math.sin(t * 3) * 3, fx + 3, fy + 18); ctx.fill();
+    }
+  }
+
   var game = {
     save: null,
     persisted: false,
@@ -80,20 +144,20 @@
       var locked = this.active && this.active.p && this.active.p.lockedTools;
       this.topbar.appendChild(el('button', { class: 'brand', title: 'Title screen', onclick: function () { self.show('title'); } }, [el('span', { class: 'brand-mark', text: 'SE' }), el('span', { class: 'brand-name', text: 'Salvage Engineer' })]));
       var crumbs = el('nav', { class: 'crumbs', 'aria-label': 'Location' });
-      if (this.screen !== 'title') crumbs.appendChild(el('a', { href: '#/map', onclick: function (e) { e.preventDefault(); self.show('map'); }, text: 'World' }));
-      if (ch && this.screen !== 'map') crumbs.appendChild(el('a', { href: '#/act/' + ch.id, onclick: function (e) { e.preventDefault(); self.show('act', { chapter: ch.id }); }, text: 'Act ' + ch.act + ': ' + ch.region }));
+      if (ch && (this.screen === 'level' || this.screen === 'project' || this.screen === 'sandbox')) crumbs.appendChild(el('a', { href: '#/act/' + ch.id, onclick: function (e) { e.preventDefault(); self.show('act', { chapter: ch.id }); }, text: '◂ ' + ch.region }));
+      else if (this.screen !== 'title' && this.screen !== 'map') crumbs.appendChild(el('a', { href: '#/map', onclick: function (e) { e.preventDefault(); self.show('map'); }, text: '◂ World' }));
       this.topbar.appendChild(crumbs);
-      var tools = el('div', { class: 'toolbar' });
-      SE.tools.TOOLS.forEach(function (t) {
-        var avail = SE.tools.available(self.save, t.id);
-        var isLocked = locked && locked.indexOf(t.id) >= 0;
-        tools.appendChild(el('button', {
-          class: 'tool-btn' + (avail ? '' : ' unavailable') + (isLocked ? ' locked' : ''),
-          title: t.name + (avail ? ' (' + t.key.toUpperCase() + ')' : ' (not unlocked yet)') + (isLocked ? ': locked for this brief' : ''),
-          'aria-label': t.name, onclick: function () { SE.tools.open(t.id, { locked: locked }); }
-        }, [el('span', { class: 'tool-icon', text: t.icon }), el('span', { class: 'tool-name', text: t.name })]));
-      });
-      this.topbar.appendChild(tools);
+      // Progress you can always see: stars and settlement rank.
+      if (SE.rewards && this.screen !== 'title') {
+        var tot = SE.rewards.totalStars(this.save), rk = SE.rewards.rank(tot.got, tot.max);
+        this.topbar.appendChild(el('button', { class: 'star-chip', title: rk.name + (rk.next ? ' · ' + rk.next.need + ' more ★ to ' + rk.next.name : '') + '. Badges: ' + SE.rewards.badges(this.save).length, onclick: function () { self.progressModal(); } }, [
+          el('span', { class: 'sc-rank', text: rk.icon + ' ' + rk.name }),
+          el('span', { class: 'sc-stars', text: '★ ' + tot.got }),
+          el('span', { class: 'sc-scrap', text: '⚙ ' + tot.got * SE.rewards.SCRAP_PER_STAR })
+        ]));
+      }
+      // One Tools button instead of six: the drawer lists them (shortcut keys still work).
+      this.topbar.appendChild(el('button', { class: 'tool-btn tools-drawer-btn', title: 'Tools: formula sheet, calculator, converters (keys ' + SE.tools.TOOLS.map(function (t) { return t.key.toUpperCase(); }).join(' ') + ')', 'aria-label': 'Tools', onclick: function () { self.toolsModal(); } }, [el('span', { class: 'tool-icon', text: '🧰' }), el('span', { class: 'tool-name', text: 'Tools' })]));
       this.topbar.appendChild(el('button', { class: 'icon-btn', title: 'Sound on/off (M)', 'aria-label': 'Toggle sound', text: this.save.settings.sound ? '🔊' : '🔇', onclick: function () { self.toggleSound(); } }));
       this.topbar.appendChild(el('button', { class: 'icon-btn', title: 'Settings & saves', 'aria-label': 'Settings', text: '⚙', onclick: function () { self.settingsModal(); } }));
     },
@@ -167,7 +231,7 @@
       var self = this;
       var wrap = el('div', { class: 'map-screen' }, [
         el('h1', { class: 'screen-title', text: 'The Wasteland' }),
-        el('p', { class: 'muted', text: 'Each act is a region of the world and one chapter of mechanics. Regions open in course order; everything you learn and unlock carries forward.' })
+        el('p', { class: 'muted', text: 'One region per chapter. Pick up where you left off.' })
       ]);
       var grid = el('div', { class: 'act-grid' });
       var list = SE.content.allChapters();
@@ -176,13 +240,14 @@
         var ch = SE.content.chapter(a.id);
         var built = ch && ch.levels.length > 0;
         var st = self.save.chapters[a.id];
-        var m = built ? SE.scoring.mastery(SE.content.scoredTasks(a.id), self.save.bests) : 0;
+        var cs = built ? SE.rewards.chapterStars(self.save, a.id) : { got: 0, max: 0 };
+        var m = cs.max ? Math.round(100 * cs.got / cs.max) : 0;
         var card = el('button', { class: 'act-card' + (built ? '' : ' locked'), disabled: !built, onclick: function () { self.show('act', { chapter: a.id }); } }, [
           el('div', { class: 'act-num', text: 'Act ' + a.act }),
           el('div', { class: 'act-region', text: a.region }),
           el('div', { class: 'act-topic', text: 'Ch. ' + a.number + ' · ' + a.title }),
           built ? el('div', { class: 'meter' }, [el('span', { style: { width: m + '%' } })]) : el('div', { class: 'act-soon', text: 'Under construction' }),
-          built ? el('div', { class: 'act-mastery', text: 'Mastery ' + m + '%' }) : null
+          built ? el('div', { class: 'act-mastery', text: '★ ' + cs.got + ' / ' + cs.max }) : null
         ]);
         grid.appendChild(card);
       });
@@ -191,67 +256,54 @@
     },
 
     /* -------------------------------------------------------------- act */
+    // A chapter is a trail of stops. One big button goes to the next one;
+    // every stop stays open to play or replay. Kettle Hollow rebuilds in
+    // the picture at the top as the chapter's stars come in.
     screen_act: function (args) {
-      var self = this;
+      var self = this, R = SE.rewards;
       var ch = SE.content.chapter(args.chapter);
       if (!ch) return this.show('map');
-      var st = SE.save.chapterState(this.save, ch.id);
-      var all = SE.content.scoredTasks(ch.id);
-      var hh = SE.content.scoredTasks(ch.id, { mode: 'handheld' });
-      var mm = SE.content.scoredTasks(ch.id, { mode: 'manual' });
-      var mastery = SE.scoring.mastery(all, this.save.bests);
-      var head = el('div', { class: 'act-head' }, [
-        el('div', { class: 'act-num', text: 'Act ' + ch.act + ' · Chapter ' + ch.number }),
+      var trail = R.trail(ch.id), next = R.nextStop(this.save, ch.id);
+      var cs = R.chapterStars(this.save, ch.id);
+      var frac = cs.max ? cs.got / cs.max : 0;
+      var canvas = el('canvas', { class: 'hollow-canvas', 'aria-label': 'Kettle Hollow: the settlement rebuilds as you earn stars' });
+      var hero = el('div', { class: 'hollow' }, [canvas, el('div', { class: 'hollow-over' }, [
+        el('div', { class: 'act-num', text: 'Act ' + ch.act + ' · Chapter ' + ch.number + ' · ' + ch.title }),
         el('h1', { class: 'screen-title', text: ch.region }),
-        el('div', { class: 'act-topic', text: ch.title }),
-        el('div', { class: 'act-stats' }, [
-          stat('Chapter mastery', mastery + '%', SE.scoring.grade(mastery)),
-          stat('Handheld', SE.scoring.mastery(hh, this.save.bests) + '%'),
-          stat('Manual', SE.scoring.mastery(mm, this.save.bests) + '%')
-        ])
+        el('div', { class: 'hollow-stars' }, [el('span', { class: 'hs-n', text: '★ ' + cs.got + ' / ' + cs.max }), el('span', { class: 'muted small', text: Math.round(frac * 100) + '% rebuilt' })]),
+        el('div', { class: 'meter' }, [el('span', { style: { width: Math.round(frac * 100) + '%' } })])
+      ])]);
+      var go = next || trail.filter(function (t) { return R.starsFor(self.save, t.tasks).got < t.tasks.length * 3; })[0] || trail[0];
+      var goPitch = go && (go.ref.pitch || go.ref.subtitle || '');
+      var cta = el('div', { class: 'next-card' }, [
+        el('div', { class: 'next-kicker', text: next ? (go.kind === 'project' ? 'Next · Boss job' : 'Next job') : 'Act complete · go for ★★★' }),
+        el('div', { class: 'next-title', text: go.id + ' · ' + go.ref.title }),
+        goPitch ? el('div', { class: 'next-pitch', html: inline(String(goPitch).split(/(?<=[.!?])\s/)[0]) }) : null,
+        btn((next ? 'Play ▸' : 'Replay ▸'), function () { self.openStop(ch.id, go); }, 'primary big next-go')
       ]);
-      function stat(label, val, g) { return el('div', { class: 'stat' }, [el('div', { class: 'stat-val', html: val + (g ? ' <span class="grade grade-' + g + '">' + g + '</span>' : '') }), el('div', { class: 'stat-label', text: label })]); }
-      var wrap = el('div', { class: 'act-screen' }, [head]);
-      if (!st.seenIntro && ch.intro) {
-        wrap.appendChild(el('div', { class: 'step act-intro' }, [el('div', { class: 'step-body', html: md(ch.intro) }), btn('Understood', function (e) { st.seenIntro = true; self.persist(); e.target.closest('.act-intro').remove(); }, 'primary')]));
-      }
-      var cols = el('div', { class: 'act-cols' });
-      var hcol = el('section', { class: 'act-col' }, [
-        el('h2', { text: 'Handheld' }),
-        el('p', { class: 'muted', text: 'Guided. Questions first, then you try it, then the idea gets written down. Finishing the core path covers everything in the chapter.' })
-      ]);
-      ch.levels.forEach(function (lv, i) {
-        var ls = st.levels[lv.id] || {};
-        var ids = []; SE.content.walkSteps(lv.steps, function (s) { if ((s.type === 'task' || s.type === 'classify' || s.type === 'job') && s.required !== false && !s.deeper) ids.push(s.id); });
-        var m = SE.scoring.mastery(ids, self.save.bests);
-        hcol.appendChild(el('button', { class: 'level-row' + (ls.done ? ' done' : ''), onclick: function () { self.show('level', { chapter: ch.id, id: lv.id }); } }, [
-          el('span', { class: 'level-id', text: lv.id }),
-          el('span', { class: 'level-text' }, [el('span', { class: 'level-title', text: lv.title }), el('span', { class: 'level-sub', text: (lv.sections ? '§ ' + lv.sections.join(', ') + ' · ' : '') + (lv.subtitle || '') })]),
-          ls.done ? el('span', { class: 'grade grade-' + SE.scoring.grade(m), text: ids.length ? SE.scoring.grade(m) : '✔' }) : el('span', { class: 'level-go', text: '▸' })
+      var path = el('ol', { class: 'trail' });
+      var bossShown = false;
+      trail.forEach(function (t, i) {
+        if (t.kind === 'project' && !bossShown) { bossShown = true; path.appendChild(el('li', { class: 'trail-sep', text: 'Boss jobs · no hand-holding, full parts library' })); }
+        var done = R.stopDone(self.save, ch.id, t), st = R.starsFor(self.save, t.tasks);
+        var isNext = next && next.id === t.id;
+        path.appendChild(el('li', { class: 'stop' + (done ? ' done' : '') + (isNext ? ' next' : '') + (t.kind === 'project' ? ' boss' : '') + (i % 2 ? ' right' : ' left') }, [
+          el('button', { class: 'stop-btn', onclick: function () { self.openStop(ch.id, t); }, title: t.ref.subtitle || '' }, [
+            el('span', { class: 'stop-dot', text: done ? '✔' : (t.kind === 'project' ? '🏗' : String(i + 1)) }),
+            el('span', { class: 'stop-text' }, [el('span', { class: 'stop-title', text: t.ref.title }), el('span', { class: 'stop-sub', text: t.id + (t.ref.subtitle ? ' · ' + t.ref.subtitle : '') })]),
+            t.tasks.length <= 2 ? SE.juice.starRow(st.got, st.max, 'small') : el('span', { class: 'stop-count' + (st.got ? ' on' : ''), text: '★ ' + st.got + '/' + st.max })
+          ])
         ]));
       });
-      var mcol = el('section', { class: 'act-col' }, [
-        el('h2', { text: 'Manual' }),
-        el('p', { class: 'muted', text: 'No hand-holding. A brief, the tools and the real physics. Hints only if you ask. Briefs include real-world factors beyond the course text.' })
+      var extras = el('div', { class: 'act-extras' }, [
+        ch.intro ? el('details', { class: 'act-col' }, [el('summary', { text: '📖 The story so far' }), el('div', { class: 'step-body', html: md(ch.intro) })]) : null,
+        ch.sandboxes && ch.sandboxes.length ? el('details', { class: 'act-col sandbox-list' }, [el('summary', { text: '🧪 Free yards (' + ch.sandboxes.length + ')' }),
+          el('div', { class: 'btn-row wrap' }, ch.sandboxes.map(function (sb) { return btn(sb.title, function () { self.show('sandbox', { chapter: ch.id, id: sb.id }); }, 'secondary'); }))]) : null
       ]);
-      ch.projects.forEach(function (p) {
-        var ps = st.projects[p.id] || {};
-        var m = SE.scoring.mastery(p.deliverables.map(function (d) { return d.id; }), self.save.bests);
-        mcol.appendChild(el('button', { class: 'level-row project' + (ps.done ? ' done' : ''), onclick: function () { self.show('project', { chapter: ch.id, id: p.id }); } }, [
-          el('span', { class: 'level-id', text: p.id }),
-          el('span', { class: 'level-text' }, [el('span', { class: 'level-title', text: p.title }), el('span', { class: 'level-sub', text: p.subtitle || '' })]),
-          ps.done ? el('span', { class: 'grade grade-' + SE.scoring.grade(m), text: SE.scoring.grade(m) }) : el('span', { class: 'level-go', text: '▸' })
-        ]));
-      });
-      cols.appendChild(hcol); cols.appendChild(mcol);
-      wrap.appendChild(cols);
-      if (ch.sandboxes && ch.sandboxes.length) {
-        wrap.appendChild(el('section', { class: 'act-col sandbox-list' }, [
-          el('h2', { text: 'Free sandbox' }),
-          el('div', { class: 'btn-row wrap' }, ch.sandboxes.map(function (sb) { return btn(sb.title, function () { self.show('sandbox', { chapter: ch.id, id: sb.id }); }, 'secondary'); }))
-        ]));
-      }
-      this.main.appendChild(wrap);
+      this.main.appendChild(el('div', { class: 'act-screen trail-screen' }, [hero, cta, path, extras]));
+      var stage = new SE.Stage(canvas);
+      stage.load({ init: function () {}, step: function () {}, draw: function (ctx, w, h, t) { drawHollow(ctx, w, h, t, frac); } });
+      this.active = { unmount: function () { stage.stop(); } };
     },
 
     screen_level: function (args) {
@@ -281,6 +333,44 @@
       this.active = r;
       r.mount(this.main);
       r.run(0);
+    },
+
+    toolsModal: function () {
+      var self = this, locked = this.active && this.active.p && this.active.p.lockedTools;
+      var body = el('div', { class: 'tools-grid' }, SE.tools.TOOLS.map(function (t) {
+        var avail = SE.tools.available(self.save, t.id), isLocked = locked && locked.indexOf(t.id) >= 0;
+        return el('button', { class: 'tool-tile' + (avail ? '' : ' unavailable') + (isLocked ? ' locked' : ''), onclick: function () { m.close(); SE.tools.open(t.id, { locked: locked }); } }, [
+          el('span', { class: 'tool-icon', text: t.icon }), el('span', { class: 'tool-name', text: t.name }),
+          el('span', { class: 'tool-key', text: avail ? (isLocked ? 'locked for this job' : 'key ' + t.key.toUpperCase()) : 'unlocks as you play' })
+        ]);
+      }));
+      var m = SE.ui.modal({ title: '🧰 Tools', body: body, class: 'tools-modal' });
+    },
+
+    progressModal: function () {
+      var R = SE.rewards, tot = R.totalStars(this.save), rk = R.rank(tot.got, tot.max), have = R.badges(this.save);
+      var body = el('div', { class: 'progress-body' }, [
+        el('div', { class: 'pg-rank' }, [el('div', { class: 'pg-rank-ico', text: rk.icon }), el('div', {}, [
+          el('div', { class: 'pg-rank-name', text: rk.name }),
+          el('div', { class: 'muted small', text: '★ ' + tot.got + ' of ' + tot.max + (rk.next ? ' · ' + rk.next.need + ' more to ' + rk.next.name : ' · top rank') })
+        ])]),
+        el('div', { class: 'meter' }, [el('span', { style: { width: (tot.max ? Math.round(100 * tot.got / tot.max) : 0) + '%' } })]),
+        el('h3', { text: 'Badges ' + have.length + ' / ' + R.BADGES.length }),
+        el('div', { class: 'badge-grid' }, R.BADGES.map(function (b) {
+          var on = have.indexOf(b.id) >= 0;
+          return el('div', { class: 'badge' + (on ? ' on' : ''), title: b.text }, [el('span', { class: 'badge-ico', text: on ? b.icon : '🔒' }), el('span', { class: 'badge-name', text: b.name }), el('span', { class: 'badge-text', text: b.text })]);
+        }))
+      ]);
+      SE.ui.modal({ title: 'Your progress', body: body, class: 'progress-modal' });
+    },
+
+    // Open a stop on the trail (a level or a project).
+    openStop: function (chId, stop) { this.show(stop.kind === 'project' ? 'project' : 'level', { chapter: chId, id: stop.id }); },
+    // The stop after this one on the trail, or null at the end.
+    stopAfter: function (chId, id) {
+      var t = SE.rewards.trail(chId);
+      for (var i = 0; i < t.length; i++) if (t[i].id === id) return t[i + 1] || null;
+      return null;
     },
 
     /* --------------------------------------------------------- settings */

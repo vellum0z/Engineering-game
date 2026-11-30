@@ -116,25 +116,37 @@
     if (!this.barEl) return;
     var el = SE.ui.el, btn = SE.ui.button, self = this, bar = SE.ui.clear(this.barEl);
     var running = this.mode === 'run' && this.stepper && !this.stepper.paused;
-    bar.appendChild(el('div', { class: 'tb-group' }, [
-      btn(running ? '❚❚ Pause' : (this.mode === 'run' ? '▶ Resume' : '▶ Run'), function () { running ? self.pause() : self.run(); }, 'primary small yard-run', { title: 'Run the simulation (Enter)' }),
-      btn('Step', function () { self.stepOnce(); }, 'secondary small', { title: 'Advance one 1/60 s step' }),
-      btn('↺ Reset', function () { self.reset(); }, 'secondary small', { title: 'Back to t = 0 so you can change the build', disabled: this.mode === 'edit' ? 'disabled' : null })
-    ]));
+    var paused = this.mode === 'run' && !running;
+    // One big button that always does the obvious next thing.
+    var main = this.mode === 'edit' ? btn('▶ Run', function () { self.run(); }, 'primary small yard-run', { title: 'Run the simulation (Enter)' })
+      : paused ? btn('▶ Resume', function () { self.run(); }, 'primary small yard-run')
+      : btn('↺ Reset', function () { self.reset(); }, 'primary small yard-run yard-reset', { title: 'Back to the start so you can change the build' });
+    var side = [];
+    if (running) side.push(btn('❚❚', function () { self.pause(); }, 'secondary small yard-pause', { title: 'Pause', 'aria-label': 'Pause' }));
+    if (paused) side.push(btn('↺', function () { self.reset(); }, 'secondary small', { title: 'Reset', 'aria-label': 'Reset' }));
+    if (this.mode === 'done') side.push(btn('▶ Again', function () { self.run(); }, 'secondary small', { title: 'Run the same build again' }));
+    bar.appendChild(el('div', { class: 'tb-group' }, [main].concat(side)));
+    // Everything else lives in one "More" menu.
     var speed = el('select', { class: 'yard-speed', 'aria-label': 'Simulation speed', onchange: function () { self.timeScale = Number(speed.value); if (self.stepper) self.stepper.timeScale = self.timeScale; } },
       [['0.25', '¼×'], ['0.5', '½×'], ['1', '1×'], ['2', '2×'], ['4', '4×']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
     speed.value = String(this.timeScale || 1);
-    bar.appendChild(el('label', { class: 'tb-group tb-labelled' }, [el('span', { class: 'tb-label', text: 'Speed' }), speed]));
     var ov = function (key, label, tip) {
       var cb = el('input', { type: 'checkbox', onchange: function () { self.overlays[key] = cb.checked; } });
       cb.checked = !!self.overlays[key];
       return el('label', { class: 'yard-toggle', title: tip }, [cb, el('span', { text: label })]);
     };
-    bar.appendChild(el('div', { class: 'tb-group tb-labelled' }, [el('span', { class: 'tb-label', text: 'Show' }),
-      ov('forces', 'Force arrows', 'Draw the forces acting on each part'), ov('weights', 'Weights', 'Draw each part\'s weight (mg)')]));
+    var more = el('details', { class: 'yard-more' }, [el('summary', { class: 'btn ghost small', title: 'Speed, step, force arrows, help', text: '⋯ More' }),
+      el('div', { class: 'yard-more-menu' }, [
+        el('label', { class: 'tb-labelled' }, [el('span', { class: 'tb-label', text: 'Speed' }), speed]),
+        btn('Step 1/60 s', function () { self.stepOnce(); }, 'secondary small', { title: 'Advance one 1/60 s step' }),
+        ov('forces', 'Force arrows', 'Draw the forces acting on each part'), ov('weights', 'Weights', 'Draw each part\'s weight (mg)'),
+        btn('? How the yard works', function () { self.showCoach(); }, 'ghost small yard-help')
+      ])]);
+    if (this._moreOpen) more.open = true;
+    more.addEventListener('toggle', function () { self._moreOpen = more.open; });
+    bar.appendChild(more);
     bar.appendChild(this.clockEl = el('span', { class: 'yard-clock mono', title: 'Simulated time' }));
     bar.appendChild(btn('⤢ Fit', function () { self.fitView(); }, 'ghost small yard-fit', { title: 'Fit the whole yard in view', 'aria-label': 'Fit the yard in view' }));
-    bar.appendChild(btn('? Help', function () { self.showCoach(); }, 'ghost small yard-help', { title: 'How the yard works' }));
     if (!this.ready() && this.mode === 'edit') {
       var e0 = this.built.errors[0], bad = e0.part && this.inst(e0.part);
       bar.appendChild(el('button', { class: 'yard-err', title: bad ? 'Select it to fix the setting' : null, onclick: bad ? function () { self.select(e0.part, true); } : null,
@@ -183,6 +195,8 @@
   Yard.prototype.refreshStatus = function () {
     if (!this.statusEl) return;
     var el = SE.ui.el, box = SE.ui.clear(this.statusEl);
+    // Only speak up while placing a part: that is when a click needs explaining.
+    box.classList.toggle('quiet', !this.placing);
     box.appendChild(el('span', { class: 'status-mode mode-' + (this.placing ? 'place' : this.mode), text: this.placing ? 'PLACE' : { edit: 'BUILD', run: 'RUN', done: 'DONE' }[this.mode] }));
     box.appendChild(el('span', { class: 'status-text', text: this.statusText() }));
   };
