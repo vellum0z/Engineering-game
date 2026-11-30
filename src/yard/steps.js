@@ -48,7 +48,7 @@
   var el, md, inline, btn;
   function bind() { el = SE.ui.el; md = SE.ui.md; inline = SE.ui.inline; btn = SE.ui.button; }
 
-  var baseMount = R.mount, baseRender = R.renderStep, baseUnmount = R.unmount, baseComplete = R.complete;
+  var baseMount = R.mount, baseRender = R.renderStep, baseUnmount = R.unmount, baseComplete = R.complete, baseProgress = R.updateProgress;
 
   R.mount = function (root) {
     if (!this.level.yard) return baseMount.call(this, root);
@@ -99,6 +99,7 @@
     y.mount(this.yardEl, this.inspector);
     var self = this;
     ['change', 'run', 'result', 'reset', 'break', 'poke'].forEach(function (t) { y.on(t, function (e) { self.yardEvent(t, e); }); });
+    y.on('run', function () { if (SE.rewards) SE.juice.badges(SE.rewards.countRun(self.save)); });
     return y;
   };
   R.yardEvent = function (type, e) {
@@ -174,21 +175,85 @@
     return lv.objective ? { text: val(lv.objective, ctx), kind: 'level' } : null;
   };
 
+  // Which steps fold away. Talk cards ('say') merge into the card that
+  // follows them; the optional extras after the last scored job (go deeper,
+  // free play) and the summary move to the level-complete screen.
+  R.planFlow = function () {
+    var steps = this.level.steps, last = -1;
+    steps.forEach(function (s, i) { if (s.type === 'job' && s.required !== false) last = i; });
+    this.lastJobIdx = last;
+    this.extras = []; this.summary = null; this.carry = []; this.carryGuide = [];
+  };
+  R.isDeferred = function (s) {
+    if (this.playingExtra) return false;
+    var i = this.level.steps.indexOf(s);
+    if (i < 0) return false;
+    if (s.type === 'summary') return true;
+    return i > this.lastJobIdx && (s.type === 'deeper' || s.type === 'free');
+  };
+  R.isMergedTalk = function (s) {
+    if (s.type !== 'say' || this.playingExtra) return false;
+    var steps = this.level.steps, i = steps.indexOf(s);
+    return i >= 0 && i < steps.length - 1;
+  };
+  // Talk and results from finished steps, shown at the top of the next card.
+  R.addCarry = function (node, guideText) {
+    this.carry.push(node);
+    if (guideText) this.carryGuide.push(guideText);
+  };
+  R.flushCarry = function (into) {
+    if (!this.carry.length) return;
+    var box = el('div', { class: 'carry' }, this.carry);
+    into = into || this.card.firstChild;
+    if (into) into.insertBefore(box, into.firstChild); else this.card.appendChild(box);
+    if (this.guideNow && this.carryGuide.length) this.guideNow.text = this.carryGuide.join('\n\n') + '\n\n' + (this.guideNow.text || '');
+    this.carry = []; this.carryGuide = [];
+  };
+
   R.renderStep = function (s, done) {
     if (!this.level.yard) return baseRender.call(this, s, done);
+    if (!this.extras) this.planFlow();
+    if (this.isDeferred(s)) {
+      if (s.type === 'summary') this.summary = s; else this.extras.push(s);
+      return done();
+    }
     this.clearYardWatchers();
     if (s.yard) this.setYard(s.yard);
     else if (this.yard && this.yard.goal && s.type !== 'job') { this.yard.goal = null; }
+    if (this.isMergedTalk(s)) {
+      var ctx0 = this.yardCtx();
+      var b = s.brief != null ? val(s.brief, ctx0) : shorten(val(s.text, ctx0)).short;
+      this.addCarry(el('div', { class: 'carry-say' }, [whoHeader(s.who), el('div', { class: 'step-body step-brief', html: md(b || '') })]), val(s.text, ctx0) || b);
+      if (s.onEnter) { try { s.onEnter(ctx0); } catch (e) { console.error(e); } }
+      if (s.action) { Promise.resolve(s.action(this.ctx)).catch(function (e) { console.error(e); }); }
+      return done();
+    }
     if (this.yard) {
       this.yard.setObjective(this.objectiveFor(s));
       if (['say', 'rule', 'reveal', 'deeper', 'summary'].indexOf(s.type) >= 0 && this.yard.selected) this.yard.select(null);
     }
     var fn = { build: this.yardBuildStep, watch: this.yardBuildStep, rule: this.yardRuleStep, job: this.yardJobStep, free: this.yardFreeStep, say: this.yardSayStep, reveal: this.yardRevealStep }[s.type];
-    if (!fn) { this.guideNow = { text: val(s.text, this.yardCtx()) || '' }; return baseRender.call(this, s, done); }
+    if (!fn) { this.guideNow = { text: val(s.text, this.yardCtx()) || '' }; baseRender.call(this, s, done); this.flushCarry(); return; }
     if (s.onEnter) { try { s.onEnter(this.yardCtx()); } catch (e) { console.error(e); } }
     fn.call(this, s, done);
+    this.flushCarry();
     var c = this.card;
+    c.classList.remove('card-in'); void c.offsetWidth; c.classList.add('card-in');
     setTimeout(function () { c.scrollIntoView && c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 30);
+  };
+
+  // A thin progress bar with a star for each scored job.
+  R.updateProgress = function (i) {
+    if (!this.level.yard) return baseProgress.call(this, i);
+    var steps = this.level.steps, n = steps.length, p = SE.ui.clear(this.progress);
+    p.classList.add('trail-bar');
+    p.appendChild(el('span', { class: 'trail-fill', style: { width: Math.max(0, Math.min(100, (i / n) * 100)) + '%' } }));
+    var self = this;
+    steps.forEach(function (s, k) {
+      if (s.type !== 'job' || s.required === false) return;
+      var got = SE.rewards ? SE.rewards.bestStars(self.save, s.id) : 0;
+      p.appendChild(el('span', { class: 'trail-star' + (got ? ' on' : '') + (k < i ? ' past' : ''), style: { left: ((k + 0.5) / n * 100) + '%' }, title: got ? got + ' ★' : 'Scored job', text: '★' }));
+    });
   };
 
   function whoHeader(who) {
@@ -206,7 +271,8 @@
     c.appendChild(this.briefBody(s, this.yardCtx()));
     var status = el('div', { class: 'goal-status' });
     var nudge = el('div', { class: 'sim-msg' });
-    var cont = btn(s.next || 'Continue ▸', function () { self.clearYardWatchers(); done(); }, 'primary', { disabled: s.until ? 'disabled' : null });
+    var cont = btn(s.next || 'Continue ▸', function () { if (cont.dataset.used) return; cont.dataset.used = '1'; self.clearYardWatchers(); done(); }, 'primary', { disabled: s.until ? 'disabled' : null });
+    if (s.until && s.auto !== false) cont.classList.add('auto-next');
     c.appendChild(status); c.appendChild(nudge);
     var row = el('div', { class: 'btn-row' }, [cont]);
     if (s.hint) row.insertBefore(btn('Hint', function () { nudge.innerHTML = md(val(s.hint, self.yardCtx())); }, 'ghost'), cont);
@@ -224,8 +290,17 @@
         status.innerHTML = '✔ ' + inline(s.goalText || 'Done'); status.classList.add('met');
         nudge.innerHTML = '';
         SE.audio && SE.audio.play('success', { volume: 0.5 });
-        if (s.after) c.insertBefore(el('div', { class: 'feedback good', html: md(val(s.after, self.yardCtx())) }), row);
-        if (s.auto) setTimeout(function () { if (!self.dead) cont.click(); }, 600);
+        var afterTxt = s.after ? val(s.after, self.yardCtx()) : '';
+        if (afterTxt) c.insertBefore(el('div', { class: 'feedback good', html: md(afterTxt) }), row);
+        // Done: move on by itself. What happened rides along on the next card.
+        if (s.auto !== false) {
+          cont.classList.add('jc-pulse');
+          setTimeout(function () {
+            if (self.dead || !c.parentNode) return;
+            self.addCarry(el('div', { class: 'carry-done' }, [el('div', { class: 'goal-status met', html: '✔ ' + inline(s.goalText || 'Done') }), afterTxt ? el('div', { class: 'step-body', html: md(afterTxt) }) : null]), afterTxt);
+            cont.click();
+          }, afterTxt ? 900 : 650);
+        }
       } else if (typeof r === 'string') nudge.innerHTML = md(r);
     };
     this.watchYard(check);
@@ -276,21 +351,11 @@
   var baseBegin = R.begin;
   R.begin = function () {
     if (!this.level.yard) return baseBegin.call(this);
-    var self = this, lv = this.level, ctx = this.yardCtx();
-    SE.ui.clear(this.card);
-    var pitch = val(lv.pitch, ctx) || shorten(lv.intro).short;
+    // No start card: the level opens straight on its first step. The story
+    // and goals stay one click away in the Guide.
     this.guideNow = null;
-    if (this.yard) this.yard.setObjective(lv.objective ? { text: val(lv.objective, ctx), kind: 'level' } : null);
-    this.card.appendChild(el('div', { class: 'step step-intro' }, [
-      lv.objective ? el('div', { class: 'intro-objective', html: inline('🎯 ' + val(lv.objective, ctx)) }) : null,
-      el('div', { class: 'step-body step-brief', html: md(pitch || '') }),
-      el('div', { class: 'btn-row' }, [
-        btn('Start ▸', function () { self.run(0); }, 'primary'),
-        btn('📖 What this level teaches', function () { self.openGuide(); }, 'ghost')
-      ]),
-      lv.minutes ? el('div', { class: 'muted small', text: 'About ' + lv.minutes + ' min.' }) : null
-    ]));
-    this.updateProgress(-1);
+    this.planFlow();
+    this.run(0);
   };
 
   /* ---------------------------------------------------------------- job */
@@ -304,7 +369,6 @@
     c.appendChild(whoHeader(s.who));
     c.appendChild(el('div', { class: 'step-kicker', text: s.required === false ? 'Optional job' : 'The job' }));
     c.appendChild(this.briefBody(s, this.yardCtx()));
-    c.appendChild(el('div', { class: 'muted small', text: 'Any build that does the job counts. Press ▶ Run to test it.' }));
     var status = el('div', { class: 'goal-status' });
     var hintBox = el('div', { class: 'hints' });
     var fb = el('div', { class: 'feedback-slot' });
@@ -312,11 +376,11 @@
     var row = el('div', { class: 'btn-row' });
     var hintBtn = null;
     if (s.hints && s.hints.length) {
-      hintBtn = btn('Hint (−' + SE.scoring.HINT_COST[1] + ')', function () {
+      hintBtn = btn('💡 Hint', function () {
         if (hintTier >= s.hints.length) return;
         hintTier++; self.save.stats.hintsUsed++;
         hintBox.appendChild(el('div', { class: 'hint tier-' + hintTier, html: md(val(s.hints[hintTier - 1], self.yardCtx())) }));
-        if (hintTier < s.hints.length) hintBtn.innerHTML = inline('Another hint (−' + (SE.scoring.HINT_COST[Math.min(hintTier + 1, 3)] - SE.scoring.HINT_COST[hintTier]) + ')');
+        if (hintTier < s.hints.length) hintBtn.innerHTML = inline('💡 Another hint');
         else hintBtn.disabled = true;
       }, 'ghost');
       row.appendChild(hintBtn);
@@ -327,12 +391,14 @@
     [status, hintBox, fb, row].forEach(function (n) { c.appendChild(n); });
     this.card.appendChild(c);
 
+    var view = this.yardEl.querySelector('.yard-view');
     this.watchYard(function (type, e) {
       if (type === 'run') { SE.ui.clear(fb); }
       if (type !== 'result') return;
       var ctx = self.yardCtx();
       if (!e.pass) {
         SE.ui.clear(fb);
+        SE.juice.fail(view, SE.juice.missLine(y.failedRuns));
         fb.appendChild(el('div', { class: 'feedback bad' }, [el('div', { class: 'feedback-head', text: 'Not yet.' }), el('div', { html: md(e.reason || '') }),
           (function () { var t = s.onFail && val(s.onFail, ctx); return t ? el('div', { class: 'sim-msg', html: md(t) }) : null; })()]));
         return;
@@ -345,17 +411,26 @@
         var gscore = SE.scoring.taskScore({ result: graded, spec: s.grade.spec, hintTier: hintTier, wrongAttempts: y.failedRuns });
         score = Math.round((score + gscore) / 2);
       }
+      var firstRun = y.failedRuns === 0;
+      var award = s.id && !s.deeper ? SE.rewards.award(self.save, { id: s.id, score: score, chapter: self.level.chapter, firstRun: firstRun, hints: hintTier }) : { stars: SE.rewards.stars(score), gained: 0, badges: [] };
       if (s.id) self.recordTask(s.id, score);
+      if (!solved) self.save.stats.tasksSolved++;
       solved = true;
       status.innerHTML = '✔ ' + inline(s.goalText || 'Job done'); status.classList.add('met');
+      var flair = [];
+      if (firstRun) flair.push('🎯 First try!');
+      if (!hintTier) flair.push('✋ No hints');
+      SE.juice.jobDone(view, award, { flair: flair });
       SE.ui.clear(fb);
       fb.appendChild(el('div', { class: 'feedback good' }, [
-        el('div', { class: 'feedback-head', html: 'Job done. Score ' + score + ' <span class="grade grade-' + SE.scoring.grade(score) + '">' + SE.scoring.grade(score) + '</span>' }),
+        el('div', { class: 'feedback-head' }, [el('span', { text: 'Job done ' }), SE.juice.starRow(award.stars, 3)]),
         s.success ? el('div', { class: 'step-body', html: md(val(s.success, ctx) || '') }) : null,
         graded && graded.feedback ? el('div', { class: 'muted small', text: graded.feedback }) : null,
-        el('div', { class: 'muted small', text: 'Change the build and run it again to improve the score, or carry on.' })
+        award.stars < 3 ? el('div', { class: 'muted small', text: 'Want ★★★? Fewer misses and no hints. Run it again any time.' }) : null
       ]));
       cont.disabled = false;
+      cont.classList.add('jc-pulse');
+      self.updateProgress(self.level.steps.indexOf(s) + 1);
       self.game.persist();
     });
   };
@@ -372,8 +447,58 @@
     this.card.appendChild(c);
   };
 
+  // Level complete: stars, what you now know, the optional extras, and one
+  // big button to the next stop on the trail.
   R.complete = function () {
-    if (this.level.yard && !this.stage) this.stage = { w: 0, h: 0, burst: function () {} };
-    return baseComplete.call(this);
+    if (!this.level.yard) return baseComplete.call(this);
+    var self = this, lv = this.level, R0 = SE.rewards;
+    this.archiveCard();
+    if (!this.completed) {
+      this.completed = true;
+      this.applySideEffects({ unlock: lv.unlocks && lv.unlocks.tools, formula: lv.unlocks && lv.unlocks.formulas, material: lv.unlocks && lv.unlocks.materials });
+      var ids0 = R0.trail(lv.chapter).filter(function (t) { return t.id === lv.id; })[0];
+      var wasDone = !!this.lvState.done;
+      this.lvState.done = true;
+      this.lvState.mastery = Math.max(this.lvState.mastery || 0, SE.scoring.mastery(ids0 ? ids0.tasks : [], this.save.bests));
+      this.save.stats.playSeconds += Math.round((Date.now() - this.started) / 1000);
+      if (!wasDone && ids0) SE.juice.badges(R0.stopFinished(this.save, lv.chapter, ids0));
+      this.game.persist();
+      this.game.refreshTopbar();
+    }
+    if (this.yard) { this.yard.setObjective({ text: 'Level complete!', kind: 'level' }); this.yard.setObjectiveStatus('pass'); }
+    var stop = R0.trail(lv.chapter).filter(function (t) { return t.id === lv.id; })[0] || { tasks: [] };
+    var got = R0.starsFor(this.save, stop.tasks);
+    var next = this.game.stopAfter(lv.chapter, lv.id);
+    var extras = (this.extras || []).map(function (x) {
+      var label = x.type === 'deeper' ? '🔍 Go deeper: ' + x.title : '🧪 Free play in this yard';
+      return btn(label, function () { self.playExtra(x); }, 'ghost');
+    });
+    var c = el('div', { class: 'step level-complete' }, [
+      el('div', { class: 'step-kicker', text: 'Level complete' }),
+      el('h2', { class: 'law-title', text: lv.title }),
+      el('div', { class: 'lc-stars' }, [SE.juice.starRow(got.got, got.max, 'big')]),
+      el('div', { class: 'muted small', text: got.got + ' of ' + got.max + ' stars' + (got.got < got.max ? '. Replay a job any time to earn the rest.' : '. Perfect!') }),
+      this.summary ? el('details', { class: 'lc-know', open: 'open' }, [el('summary', { text: 'What you now know' }),
+        el('ul', { class: 'summary-points' }, (this.summary.points || []).map(function (p) { return el('li', { html: inline(p) }); }))]) : null,
+      el('div', { class: 'btn-row' }, [
+        next ? btn('Next: ' + next.ref.title + ' ▸', function () { self.game.openStop(lv.chapter, next); }, 'primary big') : btn('Back to the trail ▸', function () { self.game.show('act', { chapter: lv.chapter }); }, 'primary big'),
+        next ? btn('Trail', function () { self.game.show('act', { chapter: lv.chapter }); }, 'ghost') : null
+      ]),
+      extras.length ? el('div', { class: 'lc-extras' }, [el('div', { class: 'muted small', text: 'Optional extras' })].concat(extras)) : null
+    ]);
+    this.card.appendChild(c);
+    this.flushCarry(c);
+    this.updateProgress(lv.steps.length);
+    SE.audio && SE.audio.play('unlock');
+    var view = this.yardEl && this.yardEl.querySelector('.yard-view');
+    if (view) SE.juice.sparks(view, 40);
+  };
+
+  // Play one optional extra from the complete screen, then come back to it.
+  R.playExtra = function (x) {
+    var self = this;
+    this.playingExtra = true;
+    this.archiveCard();
+    this.renderStep(x, function () { self.applySideEffects(x); self.playingExtra = false; self.complete(); });
   };
 })(globalThis.SE);

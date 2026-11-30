@@ -33,24 +33,19 @@
     var self = this, p = this.p;
     SE.ui.clear(root);
     this.yardEl = el('div', { class: 'stage-wrap yard-wrap' });
-    this.tabs = el('div', { class: 'tabs', role: 'tablist' });
     this.inspector = el('div', { class: 'yard-inspector' });
     this.body = el('div', { class: 'panel-body' });
     root.appendChild(el('div', { class: 'play-layout yard-layout' }, [this.yardEl, el('aside', { class: 'panel clipboard manual' }, [
       el('div', { class: 'clip' }),
       el('div', { class: 'panel-head' }, [el('div', { class: 'panel-kicker', text: 'Manual · ' + p.id }),
         el('div', { class: 'panel-head-row' }, [el('h1', { class: 'panel-title', text: p.title }), btn('📖 Guide', function () { self.openGuide(); }, 'ghost small guide-btn', { title: 'The full job card, site conditions and controls' })])]),
-      this.tabs, this.inspector, this.body
+      this.body, this.inspector
     ])]));
     this.ctx = { save: this.save, project: p, values: {} };
-    this.jobIndex = 0;
+    var first = p.jobs.findIndex(function (j) { return !self.jobState(j).solved; });
+    this.jobIndex = first < 0 ? 0 : first;
     this.makeYard(Object.assign({ bin: 'library' }, p.yard));
-    this.tabDefs = [{ id: 'brief', label: 'Start' }, { id: 'jobs', label: 'Jobs' }, { id: 'debrief', label: 'Debrief' }];
-    this.tabDefs.forEach(function (t) {
-      var b = el('button', { class: 'tab', role: 'tab', text: t.label, onclick: function () { self.show(t.id); } });
-      t.btn = b; self.tabs.appendChild(b);
-    });
-    this.show('brief');
+    this.show('jobs');
   };
 
   M.makeYard = function (opts) {
@@ -59,8 +54,7 @@
     this.yard = new Y.Yard(Object.assign({ unlocked: this.save.unlocks }, opts));
     this.yard.mount(this.yardEl, this.inspector);
     this.yard.on('result', function (r) { self.onResult(r); });
-    // Properties live on the Jobs tab: picking a part from another tab opens it.
-    this.yard.on('select', function (e) { if (e.part && self.inspector.style.display === 'none') self.show('jobs'); });
+    this.yard.on('run', function () { if (SE.rewards) SE.juice.badges(SE.rewards.countRun(self.save)); });
     return this.yard;
   };
 
@@ -68,25 +62,8 @@
 
   M.show = function (id) {
     if (!this.p.yard) return baseShow.call(this, id);
-    this.tabDefs.forEach(function (t) { t.btn.classList.toggle('on', t.id === id); t.btn.setAttribute('aria-selected', t.id === id ? 'true' : 'false'); });
     SE.ui.clear(this.body);
-    this.inspector.style.display = id === 'jobs' ? '' : 'none';
-    if (id === 'brief') return this.yardBrief();
-    if (id === 'jobs') return this.yardJobs();
-    return this.tab_debrief();
-  };
-
-  M.yardBrief = function () {
-    var p = this.p, self = this;
-    var pitch = p.pitch || (Y.shorten ? Y.shorten(p.brief).short : p.brief);
-    this.yard.setObjective({ text: p.objective || (p.jobs.length + ' jobs to sign off. Any build that works counts.'), kind: 'level' });
-    this.body.appendChild(el('div', { class: 'brief' }, [
-      el('div', { class: 'who who-juno' }, [el('span', { class: 'who-badge', text: 'J' }), el('span', { class: 'who-name', text: 'Juno' }), el('span', { class: 'who-role', text: 'settlement chief' })]),
-      el('div', { class: 'step-body step-brief', html: md(pitch) }),
-      el('ol', { class: 'job-list' }, p.jobs.map(function (j) { return el('li', { html: inline(jobObjective(j)) }); })),
-      el('div', { class: 'muted small', html: inline('The whole parts library is in the bin. Build it any way you like and press ▶ Run: the simulation decides. Site numbers are in the 📖 Guide.') }),
-      el('div', { class: 'btn-row' }, [btn('Start on the jobs ▸', function () { self.show('jobs'); }, 'primary')])
-    ]));
+    return this.yardJobs();
   };
 
   function stripMd(t) { return String(t || '').replace(/\$[^$]*\$/g, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim(); }
@@ -113,39 +90,66 @@
 
   M.yardJobs = function () {
     var self = this, p = this.p;
+    var pitch = p.pitch || (Y.shorten ? Y.shorten(p.brief).short : p.brief);
+    var doneN = p.jobs.filter(function (j) { return self.jobState(j).solved; }).length;
+    this.body.appendChild(el('div', { class: 'brief carry-say' }, [
+      el('div', { class: 'who who-juno' }, [el('span', { class: 'who-badge', text: 'J' }), el('span', { class: 'who-name', text: 'Juno' }), el('span', { class: 'who-role', text: 'settlement chief' })]),
+      el('div', { class: 'step-body step-brief', html: md(pitch) })
+    ]));
+    this.body.appendChild(el('div', { class: 'job-meter' }, [
+      el('span', { class: 'muted small', text: doneN + ' / ' + p.jobs.length + ' jobs signed off' }),
+      SE.juice.starRow(SE.rewards.starsFor(this.save, p.jobs.map(function (j) { return j.id; })).got, p.jobs.length * 3, 'small')
+    ]));
     var list = el('div', { class: 'work-order' });
     p.jobs.forEach(function (j, i) {
       var js = self.jobState(j), active = i === self.jobIndex;
-      var c = el('div', { class: 'deliverable' + (js.solved ? ' solved' : '') + (active ? ' active' : '') });
+      var c = el('div', { class: 'deliverable' + (js.solved ? ' solved' : '') + (active ? ' active' : ''), onclick: active ? null : function () { self.selectJob(i); }, title: active ? null : (js.solved ? 'Redo this job' : 'Work on this job') });
       c.appendChild(el('div', { class: 'deliverable-head' }, [
-        el('span', { class: 'deliverable-num', text: String(i + 1) }),
+        el('span', { class: 'deliverable-num', text: js.solved ? '✔' : String(i + 1) }),
         el('div', { class: 'deliverable-label', html: active ? md(j.label) : inline(jobObjective(j)) }),
-        js.solved ? el('span', { class: 'grade grade-' + SE.scoring.grade(js.score), text: SE.scoring.grade(js.score) }) : null
+        js.solved ? SE.juice.starRow(SE.rewards.bestStars(self.save, j.id), 3, 'small') : null
       ]));
-      if (!active) { c.appendChild(el('div', { class: 'btn-row' }, [btn(js.solved ? 'Redo this job' : 'Work on this job', function () { self.selectJob(i); }, 'ghost small')])); list.appendChild(c); return; }
-      c.appendChild(el('div', { class: 'muted small', html: inline('Any build that does the job counts. Numbers you need are in the job text and the 📖 Guide.') }));
+      if (!active) { list.appendChild(c); return; }
       var hints = el('div', { class: 'hints' });
       for (var h = 0; h < js.hintTier; h++) hints.appendChild(hintEl(j, h));
       c.appendChild(hints);
       c.appendChild(self.jobFeedback = el('div', { class: 'task-feedback' }));
       var row = el('div', { class: 'btn-row' }, [btn('▶ Run the test', function () { self.yard.run(); }, 'primary')]);
-      var names = ['Ask for a nudge', 'Ask for the method', 'Ask for a worked step'];
       if (j.hints && js.hintTier < j.hints.length) {
-        var hb = btn(names[js.hintTier] + ' (−' + (SE.scoring.HINT_COST[js.hintTier + 1] - SE.scoring.HINT_COST[js.hintTier]) + ')', function () {
+        row.appendChild(btn(js.hintTier ? '💡 Another hint' : '💡 Hint', function () {
           js.hintTier++; self.save.stats.hintsUsed++; SE.game.persist(); self.show('jobs');
-        }, 'ghost');
-        row.appendChild(hb);
+        }, 'ghost'));
       }
       c.appendChild(row);
       list.appendChild(c);
     });
     this.body.appendChild(list);
-    var done = p.jobs.filter(function (j) { return self.jobState(j).solved; }).length;
-    this.body.appendChild(el('div', { class: 'btn-row' }, [
-      el('span', { class: 'muted', text: done + ' / ' + p.jobs.length + ' signed off' }),
-      btn('File the report', function () { self.show('debrief'); }, done === p.jobs.length ? 'primary' : 'ghost')
-    ]));
+    if (doneN === p.jobs.length) this.body.appendChild(this.finishCard());
     this.armJob();
+  };
+
+  // All jobs signed off: the debrief, stars and the next stop.
+  M.finishCard = function () {
+    var self = this, p = this.p, ids = p.jobs.map(function (j) { return j.id; });
+    if (!this.st.done) {
+      this.st.done = true; this.st.mastery = SE.scoring.mastery(ids, this.save.bests);
+      this.save.stats.playSeconds += Math.round((Date.now() - this.started) / 1000);
+      var stop = SE.rewards.trail(p.chapter).filter(function (t) { return t.id === p.id; })[0];
+      if (stop) SE.juice.badges(SE.rewards.stopFinished(this.save, p.chapter, stop));
+      SE.game.persist(); SE.game.refreshTopbar();
+      SE.audio && SE.audio.play('unlock');
+    }
+    var got = SE.rewards.starsFor(this.save, ids), next = SE.game.stopAfter(p.chapter, p.id);
+    return el('div', { class: 'step level-complete' }, [
+      el('div', { class: 'step-kicker', text: 'Project complete' }),
+      el('div', { class: 'lc-stars' }, [SE.juice.starRow(got.got, got.max, 'big')]),
+      p.debrief ? el('div', { class: 'step-body', html: md(p.debrief) }) : null,
+      p.deeper ? el('details', { class: 'lc-know' }, [el('summary', { text: 'Beyond the book: what this brief made you handle' }), el('ul', {}, p.deeper.map(function (x) { return el('li', { html: inline(x) }); }))]) : null,
+      el('div', { class: 'btn-row' }, [
+        next ? btn('Next: ' + next.ref.title + ' ▸', function () { SE.game.openStop(p.chapter, next); }, 'primary big') : btn('Back to the trail ▸', function () { SE.game.show('act', { chapter: p.chapter }); }, 'primary big'),
+        next ? btn('Trail', function () { SE.game.show('act', { chapter: p.chapter }); }, 'ghost') : null
+      ])
+    ]);
   };
 
   M.selectJob = function (i) {
@@ -167,11 +171,13 @@
   M.onResult = function (r) {
     var j = this.p.jobs[this.jobIndex], js = this.jobState(j), fb = this.jobFeedback;
     if (!fb) return;
+    var view = this.yardEl.querySelector('.yard-view');
     SE.ui.clear(fb);
     if (!r.pass) {
       js.wrong++;
+      SE.juice.fail(view, SE.juice.missLine(js.wrong));
       var ctx = { result: r, yard: this.yard };
-      fb.appendChild(el('div', { class: 'feedback bad' }, [el('div', { class: 'feedback-head', text: 'Failed the test.' }), el('div', { html: md(r.reason) }),
+      fb.appendChild(el('div', { class: 'feedback bad' }, [el('div', { class: 'feedback-head', text: 'Not yet.' }), el('div', { html: md(r.reason) }),
         (function () { var t = j.onFail && j.onFail(ctx); return t ? el('div', { class: 'sim-msg', html: md(t) }) : null; })()]));
       SE.game.persist();
       return;
@@ -182,17 +188,25 @@
       var res = SE.checker.check(inst ? inst.dials[j.grade.key] : '', j.grade.spec);
       score = Math.round((score + SE.scoring.taskScore({ result: res, spec: j.grade.spec, hintTier: js.hintTier, wrongAttempts: js.wrong })) / 2);
     }
-    var first = !js.solved;
+    var first = !js.solved, firstRun = js.wrong === 0;
+    var award = SE.rewards.award(this.save, { id: j.id, score: score, chapter: this.p.chapter, firstRun: firstRun, hints: js.hintTier });
     js.solved = true; js.score = Math.max(js.score || 0, score);
-    var rec = SE.save.recordBest(this.save, j.id, score);
+    SE.save.recordBest(this.save, j.id, score);
     if (first) this.save.stats.tasksSolved++;
+    SE.game.persist();
+    var flair = [];
+    if (firstRun) flair.push('🎯 First try!');
+    if (!js.hintTier) flair.push('✋ No hints');
+    var self = this, next = this.p.jobs.findIndex(function (x) { return !self.jobState(x).solved; });
+    SE.juice.jobDone(view, award, { title: 'SIGNED OFF', flair: flair });
+    // Redraw the list so the tick and stars show, then put the result back on the job.
+    this.show('jobs');
+    fb = this.jobFeedback;
     fb.appendChild(el('div', { class: 'feedback good' }, [
-      el('div', { class: 'feedback-head', html: '✔ Signed off. <span class="grade grade-' + SE.scoring.grade(score) + '">' + SE.scoring.grade(score) + '</span> <span class="score">' + score + '</span>' + (rec.isBest && rec.prev != null ? ' <span class="pb">new personal best</span>' : '') }),
+      el('div', { class: 'feedback-head' }, [el('span', { text: '✔ Signed off ' }), SE.juice.starRow(award.stars, 3)]),
       j.success ? el('div', { class: 'sim-msg', html: md(typeof j.success === 'function' ? j.success({ result: r, yard: this.yard }) : j.success) }) : null
     ]));
-    SE.game.persist();
-    var self = this, next = this.p.jobs.findIndex(function (x) { return !self.jobState(x).solved; });
-    if (next >= 0 && next !== this.jobIndex) fb.appendChild(el('div', { class: 'btn-row' }, [btn('Next job ▸', function () { self.selectJob(next); }, 'primary')]));
+    if (next >= 0 && next !== this.jobIndex) fb.appendChild(el('div', { class: 'btn-row' }, [btn('Next job ▸', function () { self.selectJob(next); }, 'primary jc-pulse')]));
   };
 
   function hintEl(j, h) {
